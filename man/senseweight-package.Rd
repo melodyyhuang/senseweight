@@ -18,5 +18,10 @@ Useful links:
 \author{
 \strong{Maintainer}: Melody Huang \email{melody.huang@yale.edu}
 
+Authors:
+\itemize{
+  \item Melody Huang \email{melody.huang@yale.edu}
+}
+
 }
 \keyword{internal}

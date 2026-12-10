@@ -5,18 +5,19 @@ vignette: >
   %\VignetteIndexEntry{survey}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
-  
+
 ---
 
 ```{r, include = FALSE}
 knitr::opts_chunk$set(
   collapse = TRUE,
-  comment = "#>"
+  comment = "#>",
+  eval = rlang::is_installed('MASS')
 )
 options(rmarkdown.html_vignette.check_title = FALSE)
 ```
 
-In the following vignette, we will walk through how to conduct a sensitivity analysis for survey weights using `senseweight`. 
+In the following vignette, we will walk through how to conduct a sensitivity analysis for survey weights using `senseweight`.
 
 We will illustrate the analysis using a synthetically generated dataset (available in `data(poll.data)`). The dataset is a synthetic dataset comprising of 1000 individuals, where the outcome variable `Y` indicates whether the individual supports a policy position. When `Y = 1`, this implies that the individual indicated support, whereas 0 implies a lack of support. The dataset contains common demographic covariates used in practice (age, education, gender, race, party identification, and an indicator for whether an individual is a born-again Christian).^[The dataset is synthetically generated using demographic covariates from a re-sampled  Wapo/ABC poll from 2020. It has been synthetically constructed to preserve the covariance matrix of the original poll. For an analysis using the actual polls, see Hartman and Huang (2024). However, given the re-sampling process, the results will not match the original poll results.]
 
@@ -25,35 +26,49 @@ library(senseweight)
 library(survey)
 ```
 
-To load in the dataset: 
+To load in the dataset:
 
 ```{r}
 data(poll.data)
 poll.data |> head()
 ```
 
-# Setting up survey objects 
-The `senseweight` package builds on top of the `survey` package to conduct sensitivity analysis. To start, we will set up different survey objects for our analysis. 
+# Setting up survey objects
+The `senseweight` package builds on top of the `survey` package to conduct sensitivity analysis. To start, we will set up different survey objects for our analysis.
 
 
 ```{r, warning=FALSE, message=FALSE}
-poll_srs <- svydesign(ids = ~ 1, data = poll.data)
+poll_srs <- svydesign(ids = ~1, data = poll.data)
 ```
 
 We have created a vector of population targets using a subset of the 2020 CES. It is in a locally stored vector `pop_targets`:
 ```{r}
-pop_targets = c(1, 0.212, 0.264, 0.236, 0.310, 
-                0.114, 0.360, 0.528, 0.114, 
-                0.021, 0.034, 0.805, 
-                0.266, 0.075, 0.312, 0.349)
-#Match covariate names in polling data 
-names(pop_targets) = model.matrix(~.-Y, data = poll.data) |> colnames()
+pop_targets <- c(
+  1,
+  0.212,
+  0.264,
+  0.236,
+  0.310,
+  0.114,
+  0.360,
+  0.528,
+  0.114,
+  0.021,
+  0.034,
+  0.805,
+  0.266,
+  0.075,
+  0.312,
+  0.349
+)
+#Match covariate names in polling data
+names(pop_targets) <- model.matrix(~ . - Y, data = poll.data) |> colnames()
 print(pop_targets)
 ```
 
 
 
-We will use raking as our weighting method of choice. 
+We will use raking as our weighting method of choice.
 ```{r}
 #Set up raking formula:
 formula_rake <- ~ age_buckets + educ + gender + race + pid + bornagain
@@ -68,100 +83,119 @@ model_rake <- calibrate(
 )
 
 
-rake_results <- svydesign( ~ 1, data = poll.data, weights = stats::weights(model_rake))
+rake_results <- svydesign(
+  ~1,
+  data = poll.data,
+  weights = stats::weights(model_rake)
+)
 #Estimate from raking results:
-weights = stats::weights(rake_results) * nrow(model_rake)
+weights <- stats::weights(rake_results) * nrow(model_rake)
 
-unweighted_estimate = svymean(~ Y, poll_srs, na.rm = TRUE)
-weighted_estimate = svymean(~ Y, model_rake, na.rm = TRUE)
+unweighted_estimate <- svymean(~Y, poll_srs, na.rm = TRUE)
+weighted_estimate <- svymean(~Y, model_rake, na.rm = TRUE)
 ```
 
-The unweighted survey estimate is 0.54. 
+The unweighted survey estimate is 0.54.
 ```{r}
 print(unweighted_estimate)
 ```
 
-In contrast, the weighted survey estimate is 0.47. 
+In contrast, the weighted survey estimate is 0.47.
 ```{r}
 print(weighted_estimate)
 ```
 
-# Summarizing sensitivity 
+# Summarizing sensitivity
 
 With the survey objects, we can now generate our sensitivity summaries. The `senseweight` package provides functions for researchers to generate (1) robustness values; (2) benchmarking results; and (3) bias contour plots. We walk through each of these below.
 
 ## Robustness Value
-The robustness value is a single numeric summary capturing how strong a confounder has to be to change our research conclusion. In general, we refer to a confounder that results in enough bias to alter the research conclusion a _killer confounder_. The threshold bias that results in a killer confounder depends on the substantive context. In this example, we are trying to measure support. Thus, if the bias were large enough to move the estimate from 0.47 beyond 0.5, this would imply that the proportion of individuals who support the policy would change from a minority to a majority. 
+The robustness value is a single numeric summary capturing how strong a confounder has to be to change our research conclusion. In general, we refer to a confounder that results in enough bias to alter the research conclusion a _killer confounder_. The threshold bias that results in a killer confounder depends on the substantive context. In this example, we are trying to measure support. Thus, if the bias were large enough to move the estimate from 0.47 beyond 0.5, this would imply that the proportion of individuals who support the policy would change from a minority to a majority.
 
 The `summarize_sensitivity` function will produce a table that outputs the unweighted estimate, the weighted estimate, and the robustness value corresponding to a threshold value $b^*$. The specification for the threshold value is given by the `b_star` argument in the `summarize_sensitivity` function.
 
 ```{r}
-summarize_sensitivity(estimand = 'Survey',
-                      Y = poll.data$Y,
-                      weights = weights,
-                      svy_srs = unweighted_estimate, 
-                      svy_wt = weighted_estimate,
-                      b_star = 0.5)
-
+summarize_sensitivity(
+  estimand = 'Survey',
+  Y = poll.data$Y,
+  weights = weights,
+  svy_srs = unweighted_estimate,
+  svy_wt = weighted_estimate,
+  b_star = 0.5
+)
 ```
 
 We obtain a robustness value of 0.05. This implies that if the error from omitting a confounder is able to explain 5% of the variation in the oracle weights and 5% of the variation in the outcome, then this will be sufficient to push the survey estimate above the 50% threshold.
 
-We can also choose to directly estimate the robustness value using the `robustness_value` function: 
+We can also choose to directly estimate the robustness value using the `robustness_value` function:
 ```{r}
-robustness_value(estimate = as.numeric(weighted_estimate[1]),
-                 b_star = 0.5,
-                 sigma2 = var(poll.data$Y), 
-                 weights = weights)
+robustness_value(
+  estimate = as.numeric(weighted_estimate[1]),
+  b_star = 0.5,
+  sigma2 = var(poll.data$Y),
+  weights = weights
+)
 ```
 
-## Benchmarking 
+## Benchmarking
 
-To help reason about the plausibility of potential confounders, we can also perform benchmarking. Benchmarking allows researchers to estimate the magnitude of sensitivity parameters that correspond to an omitted confounder that has equivalent confounding strength to an observed covariate. 
+To help reason about the plausibility of potential confounders, we can also perform benchmarking. Benchmarking allows researchers to estimate the magnitude of sensitivity parameters that correspond to an omitted confounder that has equivalent confounding strength to an observed covariate.
 
-To benchmark a single covariate, we can use the `benchmark_survey` function: 
+To benchmark a single covariate, we can use the `benchmark_survey` function:
 
 ```{r}
-benchmark_survey('educ', 
-                 formula = formula_rake,
-                 weights = weights,
-                 population_targets = pop_targets,
-                 sample_svy = poll_srs,
-                 Y = poll.data$Y)
+benchmark_survey(
+  'educ',
+  formula = formula_rake,
+  weights = weights,
+  population_targets = pop_targets,
+  sample_svy = poll_srs,
+  Y = poll.data$Y
+)
 ```
 
-To interpret the benchmarking result above, we see that omitting a confounder with equivalent confounding strength as omitting `education`, controlling for all other covariates, would result in an $R^2$ parameter of 0.32, with a correlation value of 0.06. This results in a bias of 0.03. 
+To interpret the benchmarking result above, we see that omitting a confounder with equivalent confounding strength as omitting `education`, controlling for all other covariates, would result in an $R^2$ parameter of 0.32, with a correlation value of 0.06. This results in a bias of 0.03.
 
 Alternatively, we can choose to benchmark all the covariates by calling `run_benchmarking`. To specify that we are in a survey setting, we set `estimand = "Survey"` in the function:
 ```{r}
-covariates = c("age_buckets", "educ", "gender", "race",
-               "educ", "pid", "bornagain")
+covariates <- c(
+  "age_buckets",
+  "educ",
+  "gender",
+  "race",
+  "educ",
+  "pid",
+  "bornagain"
+)
 
-benchmark_results = run_benchmarking(estimate = as.numeric(weighted_estimate[1]),
-                 RV = 0.05,
-                 formula = formula_rake,
-                 weights = weights,
-                 Y = poll.data$Y,
-                 sample_svy = poll_srs,
-                 population_targets = pop_targets,
-                 estimand= "Survey")
+benchmark_results <- run_benchmarking(
+  estimate = as.numeric(weighted_estimate[1]),
+  RV = 0.05,
+  formula = formula_rake,
+  weights = weights,
+  Y = poll.data$Y,
+  sample_svy = poll_srs,
+  population_targets = pop_targets,
+  estimand = "Survey"
+)
 print(benchmark_results)
-
 ```
 
-The function will automatically return the benchmarking results, as well as a measure called the _minimum relative confounding strength_ (MRCS), which calculates how much stronger (or weaker) an omitted confounder must be, relative to an observed covariate, in order to a be a killer confounder. If the MRCS is greater than 1, this implies that an omitted confounder would have to be stronger than observed covariate to result in a killer confounder. In contrast, for an MRCS less than 1, this implies that an omitted confounder can be weaker than an observed covariate to result in a killer confounder.  
+The function will automatically return the benchmarking results, as well as a measure called the _minimum relative confounding strength_ (MRCS), which calculates how much stronger (or weaker) an omitted confounder must be, relative to an observed covariate, in order to a be a killer confounder. If the MRCS is greater than 1, this implies that an omitted confounder would have to be stronger than observed covariate to result in a killer confounder. In contrast, for an MRCS less than 1, this implies that an omitted confounder can be weaker than an observed covariate to result in a killer confounder.
 
 ## Bias contour plot
 
-To visualize the sensitivity of our underlying estimates, we can generate a bias contour plot using the following `contour_plot` function: 
+To visualize the sensitivity of our underlying estimates, we can generate a bias contour plot using the following `contour_plot` function:
 
 ```{r, fig.width=6.5, fig.height=5}
-contour_plot(varW = var(weights), 
-             sigma2 = var(poll.data$Y),
-             killer_confounder = 0.5, 
-             df_benchmark = benchmark_results,
-             shade = TRUE, 
-             label_size = 4)
+contour_plot(
+  varW = var(weights),
+  sigma2 = var(poll.data$Y),
+  killer_confounder = 0.5,
+  df_benchmark = benchmark_results,
+  shade = TRUE,
+  label_size = 4
+)
 ```
 
-The $y$-axis varies the degree to which the omitted confounder is imbalanced, while the $x$-axis varies the degree to which the imbalance in the omitted confounder is related to the outcome. The resulting contours represent the bias that occurs for that specified $\{\rho, R^2\}$ value. The shaded region denotes the killer confounder region. This can be specified using the `killer_confounder` flag, and should map to the chosen threshold value $b^*$. 
+The $y$-axis varies the degree to which the omitted confounder is imbalanced, while the $x$-axis varies the degree to which the imbalance in the omitted confounder is related to the outcome. The resulting contours represent the bias that occurs for that specified $\{\rho, R^2\}$ value. The shaded region denotes the killer confounder region. This can be specified using the `killer_confounder` flag, and should map to the chosen threshold value $b^*$.
